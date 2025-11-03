@@ -1,0 +1,63 @@
+ESTÁGIO 1: Build com Maven (Otimizado para Cache)
+
+Usa uma imagem com Maven e JDK para compilar a aplicação
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+
+Define o diretório de trabalho
+
+WORKDIR /app
+
+Otimização de Cache: Copia os arquivos de configuração do projeto primeiro.
+
+Isso garante que o passo 'RUN mvn dependency:go-offline' só seja executado
+
+novamente se o pom.xml mudar, acelerando builds subsequentes.
+
+Assumimos que o contexto de build (Root Directory no Render) é a raiz do seu projeto.
+
+COPY code-with-quarkus/pom.xml .
+COPY code-with-quarkus/.mvn .mvn
+COPY code-with-quarkus/mvnw .
+COPY code-with-quarkus/mvnw.cmd .
+
+Baixa as dependências.
+
+RUN mvn dependency:go-offline -B
+
+Agora, copia o resto do código-fonte (este é o layer que muda mais frequentemente).
+
+COPY code-with-quarkus/src ./src
+
+Finalmente, compila o projeto e cria o fast-jar.
+
+RUN mvn package -B -Dquarkus.package.type=fast-jar -DskipTests
+
+ESTÁGIO 2: Imagem final de execução (Otimizada para Tamanho)
+
+OTIMIZAÇÃO: Usamos uma imagem JRE (Runtime Environment) mais leve,
+
+baseada em Alpine, em vez da imagem completa UBI, para reduzir o tamanho final da imagem.
+
+Se for necessário UBI, use 'https://www.google.com/search?q=registry.access.redhat.com/ubi9/openjdk-21-runtime:1.23'.
+
+FROM eclipse-temurin:21-jre-alpine AS final
+
+O Quarkus usa o usuário 1000 por padrão nos Fast JARs (em vez do 185)
+
+mas manteremos 185, que é o padrão UBI.
+
+USER 185
+WORKDIR /deployments
+
+Copia APENAS os artefatos compilados do estágio 'build'
+
+COPY --from=build --chown=185:0 /app/target/quarkus-app/ .
+
+Expõe a porta
+
+EXPOSE 8080
+
+Comando para iniciar a aplicação (removida a barra invertida desnecessária)
+
+CMD ["java", "-jar", "quarkus-run.jar"]
